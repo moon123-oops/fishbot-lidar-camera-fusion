@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#101922">
+<title>FishBot · 手机遥控</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+body{margin:0;background:#101922;color:#f4f8fc;font:15px -apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif;overscroll-behavior:none}
+main{max-width:465px;margin:auto;padding:calc(15px + env(safe-area-inset-top)) 20px calc(14px + env(safe-area-inset-bottom))}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{font-size:23px;font-weight:750;letter-spacing:-.5px}
+#state{font-size:13px;letter-spacing:0;color:#ffc17a;background:#30291f;padding:7px 12px;border-radius:20px}
+#state.ready{color:#5af0c6;background:#123a34}
+#state:before{content:"●";font-size:10px;margin-right:6px}
+section{border:1px solid #30414f;background:#192634;border-radius:20px;padding:14px 18px 6px;margin:17px 0}
+.row{font-size:14px;color:#c1d1df}
+b{color:#f9fcff;font:600 21px ui-monospace,monospace}
+small{color:#90a7ba;font-size:12px}
+input{margin:0 0 5px;width:100%;height:34px;accent-color:#59e8c3;touch-action:pan-x}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);width:min(100%,40vh,340px);aspect-ratio:1;margin:12px auto;gap:9px;touch-action:none}
+button{appearance:none;border:1px solid #43586a;background:#24384b;border-radius:21px;color:white;font:inherit;cursor:pointer;touch-action:none}
+#pad button{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
+#pad button:first-child{grid-column:2}
+#pad button:nth-child(2){grid-column:1}
+#pad button:last-child{grid-column:2}
+#pad button:disabled{opacity:.46}
+#pad .held{background:#5cf3c7;color:#0b302a}
+i{display:block;width:17px;height:17px;border:solid currentColor;border-width:3px 3px 0 0;transform:rotate(var(--a));margin:5px}
+#stop{background:#da414b;border-color:#fa6368}
+#stop:before{content:"";width:19px;height:19px;background:white;border-radius:4px}
+#arm{width:100%;height:51px;font-size:16px;font-weight:700;background:#65edcb;color:#0b352f;border:0;border-radius:15px}
+#arm:disabled{color:#8aa1b3;background:#21303e}
+#arm.on{background:#40282e;color:#ffb2b3}
+p{text-align:center;color:#a8bbcd;font-size:13px;line-height:1.6;margin:10px 0}
+#hint{min-height:22px;color:#d4e2ed}
+@media(max-height:680px){section{margin:8px 0;padding:8px 14px 0}p{margin:5px 0}#pad{gap:6px;margin:7px auto}main{padding-top:10px}}
+@media(orientation:landscape) and (max-height:540px){main{max-width:880px;display:grid;grid-template-columns:1fr 1fr;column-gap:15px;padding-left:max(20px,env(safe-area-inset-left))}#pad{grid-column:2;grid-row:1/6;width:min(88vh,100%)}}
+</style>
+<main>
+<header>FishBot <span id="state">等待连接</span></header>
+<section>
+<label class="row" for="v">行驶速度 <span><b id="vs">0.08</b> <small>m/s</small></span></label>
+<input id="v" type="range" min="1" max="25" value="8" aria-label="行驶速度">
+<label class="row" for="w">转向速度 <span><b id="ws">0.40</b> <small>rad/s</small></span></label>
+<input id="w" type="range" min="5" max="100" step="5" value="40" aria-label="转向速度">
+</section>
+<p id="hint" role="status">请先打开电脑端的手机遥控</p>
+<div id="pad">
+<button data-dir="1,0" disabled><i style="--a:-45deg"></i>前进</button>
+<button data-dir="0,1" disabled><i style="--a:-135deg"></i>左转</button>
+<button id="stop">停车</button>
+<button data-dir="0,-1" disabled><i style="--a:45deg"></i>右转</button>
+<button data-dir="-1,0" disabled><i style="--a:135deg"></i>后退</button>
+</div>
+<button id="arm" disabled>解锁遥控</button>
+<p>按住行驶 · 松手停车 · 切换页面自动锁定</p>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const keys=Array.from(document.querySelectorAll('[data-dir]'));
+const token=location.hash.slice(1);
+const client=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+let seq=0, armed=false, ready=false, held=null, busy=false, stopping=0, ticket=null, last=0;
+function draw(msg){
+  $('state').textContent=ready?(armed?'已解锁':'已连接'):'未就绪';
+  $('state').className=ready?'ready':'';
+  $('arm').disabled=!ready;
+  $('arm').className=armed?'on':'';
+  $('arm').textContent=armed?'停车并锁定':'解锁遥控';
+  keys.forEach(b=>{b.disabled=!armed;b.classList.toggle('held',!!held&&held.b===b)});
+  $('hint').textContent=msg||(held?'正在发送 · '+held.b.textContent:armed?'按住方向键控制小车':'请确认周围无障碍，再解锁遥控');
+}
+function send(action,v=0,w=0){
+  const id=++seq;
+  const body=JSON.stringify({action,client,seq:id,v,w,stamp:ticket?.stamp,epoch:ticket?.epoch});
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),action==='drive'?260:950);
+  return fetch('/control',{method:'POST',headers:{'X-FishBot':token,'Content-Type':'application/json'},
+    body,signal:ctrl.signal,keepalive:action==='stop',cache:'no-store'}).then(async r=>{
+    if(!r.ok)throw Error(String(r.status));
+    const data=await r.json();
+    if(id!==seq)return;
+    ticket=data; last=performance.now();ready=data.ready;
+    if(!ready){armed=false;held=null}
+    draw(ready?'':'等待底盘里程计和速度订阅');
+  }).catch(err=>{
+    if(id!==seq)return;
+    ready=false;held=null;armed=false;ticket=null;
+    draw(err.message==='409'?'另一部手机正在控制':err.message==='403'?'配对失效，请重新扫码':'连接中断，请检查电脑端');
+  }).finally(()=>clearTimeout(timer));
+}
+function stop(lock=true){
+  const wasMoving=!!held;
+  held=null;
+  if(lock)armed=false;
+  if(wasMoving||lock){
+    ticket=null;
+    if(token){stopping++;send('stop').finally(()=>stopping--)}
+  }
+  draw();
+}
+async function pulse(){
+  if(!token||document.hidden||busy||stopping)return;
+  if(held && (!ticket||performance.now()-last>270)){stop(true);return}
+  busy=true;
+  try{
+    if(held&&armed)await send('drive',held.v*Number($('v').value)/100,held.w*Number($('w').value)/100);
+    else await send('state');
+  }finally{busy=false}
+}
+for(const b of keys){
+  b.addEventListener('pointerdown',e=>{
+    e.preventDefault();
+    if(held){stop(true);return}
+    if(!armed||!ready||stopping||!ticket||!e.isPrimary||e.button!==0)return;
+    b.setPointerCapture(e.pointerId);
+    const [v,w]=b.dataset.dir.split(',').map(Number);
+    held={b,v,w,id:e.pointerId};draw();pulse();
+  });
+  b.addEventListener('lostpointercapture',e=>{if(held?.id===e.pointerId)stop(false)});
+}
+window.addEventListener('pointermove',e=>{
+  if(held?.id!==e.pointerId)return;
+  const r=held.b.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)stop(false);
+});
+window.addEventListener('pointerup',e=>{if(held?.id===e.pointerId)stop(false)},true);
+window.addEventListener('pointercancel',()=>stop(true),true);
+window.addEventListener('pointerdown',e=>{if(held&&held.id!==e.pointerId)stop(true)},true);
+window.addEventListener('blur',()=>stop(true));
+window.addEventListener('pagehide',()=>stop(true));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop(true);else pulse()});
+document.addEventListener('contextmenu',e=>e.preventDefault());
+$('stop').addEventListener('pointerdown',()=>stop(true));
+$('stop').onclick=()=>stop(true);
+$('arm').onclick=()=>{if(armed)stop(true);else if(ready&&ticket){armed=true;draw()}};
+for(const key of ['v','w'])$(key).oninput=()=>{$(key+'s').textContent=(Number($(key).value)/100).toFixed(2)};
+if(token){pulse();setInterval(pulse,100)}else draw('请用 iPhone 相机扫描控制台二维码');
+</script>
+</html>

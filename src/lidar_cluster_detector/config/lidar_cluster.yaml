@@ -1,0 +1,18 @@
+lidar_cluster_node:
+  ros__parameters:
+    # 雷达有效测距范围
+    min_range: 0.12
+    max_range: 5.0
+
+    # 相邻点聚类条件
+    base_distance_threshold: 0.06
+    distance_scale: 0.02
+    max_range_jump: 0.20
+
+    # 聚类点数过滤
+    min_cluster_points: 3
+    max_cluster_points: 1000
+
+    # 聚类宽度过滤，单位：米
+    min_cluster_width: 0.02
+    max_cluster_width: 5.0

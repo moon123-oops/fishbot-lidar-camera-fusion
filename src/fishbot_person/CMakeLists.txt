@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.8)
+project(fishbot_person)
+find_package(ament_cmake REQUIRED)
+install(PROGRAMS person_node.py DESTINATION lib/${PROJECT_NAME} RENAME person_node)
+install(PROGRAMS association_node.py DESTINATION lib/${PROJECT_NAME} RENAME association_node)
+install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
+ament_package()
